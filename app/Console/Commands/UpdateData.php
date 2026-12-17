@@ -6,10 +6,13 @@ namespace App\Console\Commands;
 use Illuminate\Console\Command;
 use App\Services\WpService;
 use App\Services\CacheService;
+use Illuminate\Support\Facades\Redis;
 
 
 class UpdateData extends Command
 {
+    private const SYNCED_KEY = 'update-data:last-modified';
+
     /**
      * The name and signature of the console command.
      *
@@ -37,6 +40,13 @@ class UpdateData extends Command
 
         $this->cacheService = new CacheService();
 
+        $lastModified = (new WpService('current'))->get('last-modified', 'v3');
+
+        if ($lastModified && $lastModified === Redis::get(self::SYNCED_KEY)) {
+            $this->info("Nothing changed since the last update");
+            return;
+        }
+
         $this->info("Data update started");
         $this->newLine();
 
@@ -49,18 +59,16 @@ class UpdateData extends Command
             $this->newLine();
             $this->info("bucket: {$bucket}");
 
-            $this->updateLists('v2');
             $this->updateLists('v3');
-            $this->updateSingleRecords('v2');
             $this->updateSingleRecords('v3');
-
-            $this->updateCategories('v2');
             $this->updateCategories('v3');
-
-            $this->updatePages('v2');
             $this->updatePages('v3');
 
         }
+
+        // Stores the value read before the sweep, so an edit made during it triggers the next run.
+        // Expires so data a failed request left stale is refetched within a day.
+        Redis::set(self::SYNCED_KEY, $lastModified, 'EX', 86400);
 
         $this->newLine();
         $this->info("Data update finished");
