@@ -12,6 +12,9 @@ use Illuminate\Support\Facades\Redis;
 class UpdateData extends Command
 {
     private const SYNCED_KEY = 'update-data:last-modified';
+    private const RECORD_VERSION_KEY = 'update-data:record-version';
+
+    private array $recordVersions = [];
 
     /**
      * The name and signature of the console command.
@@ -49,6 +52,8 @@ class UpdateData extends Command
 
         $this->info("Data update started");
         $this->newLine();
+
+        $this->recordVersions = json_decode((new WpService('current'))->get('record-versions', 'v3'), true) ?: [];
 
         foreach (array_keys(WpService::BUCKET_HEADERS) as $bucket) {
 
@@ -103,11 +108,22 @@ class UpdateData extends Command
 
             foreach ($IDs as $ID) {
 
+                $key = "{$version}/{$type}:{$ID}:{$this->bucket}";
+                $versionKey = self::RECORD_VERSION_KEY . ":{$key}";
+                $recordVersion = $this->recordVersions[$type][$ID] ?? null;
+
+                if ($recordVersion && $recordVersion === Redis::get($versionKey) && $this->cacheService->exists($key)) {
+                    continue;
+                }
+
                 $record = $this->wpService->get("${version}/{$type}/{$ID}");
 
                 $this->newLine();
-                $this->info($this->cacheService->set("${version}/{$type}:{$ID}:{$this->bucket}", $record));
+                $this->info($this->cacheService->set($key, $record));
 
+                if ($record && $recordVersion) {
+                    Redis::set($versionKey, $recordVersion);
+                }
 
             }
 
